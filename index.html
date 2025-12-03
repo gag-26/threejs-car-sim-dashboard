@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Car Simulation Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Basic styling -->
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          sans-serif;
+        background: #0f172a;
+        color: #e5e7eb;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+
+      #root {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .app-container {
+        display: grid;
+        grid-template-columns: 2fr 1fr;
+        grid-template-rows: auto 1fr;
+        gap: 12px;
+        padding: 12px;
+        box-sizing: border-box;
+        height: 100%;
+      }
+
+      .header {
+        grid-column: 1 / 3;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 12px;
+        background: #020617;
+        border-radius: 12px;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      }
+
+      .header-title {
+        font-size: 1.25rem;
+        font-weight: 600;
+      }
+
+      .status-pill {
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+      }
+
+      .status-connected {
+        background: rgba(22, 163, 74, 0.15);
+        color: #bbf7d0;
+      }
+
+      .status-connected .status-dot {
+        background: #22c55e;
+      }
+
+      .status-disconnected {
+        background: rgba(220, 38, 38, 0.15);
+        color: #fecaca;
+      }
+
+      .status-disconnected .status-dot {
+        background: #ef4444;
+      }
+
+      .scene-container {
+        background: #020617;
+        border-radius: 12px;
+        padding: 8px;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+        position: relative;
+        overflow: hidden;
+      }
+
+      .scene-title {
+        font-size: 0.9rem;
+        margin-bottom: 6px;
+        color: #9ca3af;
+      }
+
+      .scene-canvas {
+        width: 100%;
+        height: 100%;
+        min-height: 300px;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+
+      .dashboard {
+        background: #020617;
+        border-radius: 12px;
+        padding: 10px;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .dashboard-title {
+        font-size: 0.9rem;
+        margin-bottom: 4px;
+        color: #9ca3af;
+      }
+
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .card {
+        background: #020617;
+        border-radius: 10px;
+        padding: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+      }
+
+      .card-label {
+        font-size: 0.75rem;
+        color: #9ca3af;
+        margin-bottom: 4px;
+      }
+
+      .card-value {
+        font-size: 1rem;
+        font-weight: 600;
+      }
+
+      .history {
+        margin-top: 6px;
+        max-height: 140px;
+        overflow-y: auto;
+        font-size: 0.75rem;
+        border-top: 1px solid rgba(148, 163, 184, 0.2);
+        padding-top: 6px;
+      }
+
+      .history-item {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 2px 0;
+      }
+
+      .history-time {
+        color: #6b7280;
+      }
+
+      .history-speed {
+        font-weight: 500;
+      }
+
+      .footer {
+        font-size: 0.75rem;
+        text-align: right;
+        color: #6b7280;
+      }
+
+      @media (max-width: 800px) {
+        .app-container {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto auto auto;
+        }
+
+        .header {
+          grid-column: 1 / 2;
+        }
+      }
+    </style>
+
+    <!-- React & ReactDOM (UMD) -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+
+    <!-- Babel (to use JSX directly in browser) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Three.js -->
+    <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <!-- Our React + Three.js code -->
+    <script type="text/babel">
+      const { useState, useEffect, useRef } = React;
+
+      // Custom hook to connect to WebSocket and provide latest car data
+      function useCarWebSocket(url) {
+        const [carState, setCarState] = useState(null);
+        const [isConnected, setIsConnected] = useState(false);
+        const [history, setHistory] = useState([]);
+
+        useEffect(() => {
+          let ws;
+          let isMounted = true;
+
+          function connect() {
+            ws = new WebSocket(url);
+
+            ws.onopen = () => {
+              if (!isMounted) return;
+              console.log("Connected to WebSocket");
+              setIsConnected(true);
+            };
+
+            ws.onmessage = (event) => {
+              if (!isMounted) return;
+              try {
+                const data = JSON.parse(event.data);
+                if (data.type === "car_state") {
+                  setCarState(data);
+                  setHistory((prev) => {
+                    const next = [
+                      {
+                        timestamp: data.timestamp,
+                        speed: data.speed,
+                        x: data.position.x,
+                        z: data.position.z,
+                      },
+                      ...prev,
+                    ];
+                    return next.slice(0, 20); // keep last 20
+                  });
+                }
+              } catch (err) {
+                console.error("Error parsing message:", err);
+              }
+            };
+
+            ws.onclose = () => {
+              if (!isMounted) return;
+              console.log("WebSocket disconnected, retrying in 2s...");
+              setIsConnected(false);
+              setTimeout(connect, 2000);
+            };
+
+            ws.onerror = (err) => {
+              console.error("WebSocket error:", err);
+            };
+          }
+
+          connect();
+
+          return () => {
+            isMounted = false;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.close();
+            }
+          };
+        }, [url]);
+
+        return { carState, isConnected, history };
+      }
+
+      function CarScene({ carState }) {
+        const containerRef = useRef(null);
+        const carMeshRef = useRef(null);
+        const sceneRef = useRef(null);
+        const rendererRef = useRef(null);
+        const cameraRef = useRef(null);
+        const animationIdRef = useRef(null);
+
+        // Initialize Three.js scene once
+        useEffect(() => {
+          const container = containerRef.current;
+          if (!container) return;
+
+          const width = container.clientWidth;
+          const height = container.clientHeight || 300;
+
+          const scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x020617);
+          sceneRef.current = scene;
+
+          const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
+          camera.position.set(30, 25, 30);
+          camera.lookAt(0, 0, 0);
+          cameraRef.current = camera;
+
+          const renderer = new THREE.WebGLRenderer({ antialias: true });
+          renderer.setSize(width, height);
+          renderer.setPixelRatio(window.devicePixelRatio);
+          container.appendChild(renderer.domElement);
+          rendererRef.current = renderer;
+
+          // Lights
+          const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+          scene.add(ambientLight);
+
+          const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+          dirLight.position.set(10, 20, 10);
+          scene.add(dirLight);
+
+          // Ground plane
+          const planeGeo = new THREE.PlaneGeometry(200, 200);
+          const planeMat = new THREE.MeshStandardMaterial({
+            color: 0x111827,
+            side: THREE.DoubleSide,
+          });
+          const plane = new THREE.Mesh(planeGeo, planeMat);
+          plane.rotation.x = -Math.PI / 2;
+          scene.add(plane);
+
+          // Circular track
+          const trackRadius = 20;
+          const trackGeometry = new THREE.RingGeometry(trackRadius - 0.1, trackRadius + 0.1, 64);
+          const trackMaterial = new THREE.MeshBasicMaterial({
+            color: 0x4ade80,
+            side: THREE.DoubleSide,
+          });
+          const track = new THREE.Mesh(trackGeometry, trackMaterial);
+          track.rotation.x = -Math.PI / 2;
+          track.position.y = 0.01;
+          scene.add(track);
+
+          // Car (simple box)
+          const carGeo = new THREE.BoxGeometry(2, 1, 4);
+          const carMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6 });
+          const carMesh = new THREE.Mesh(carGeo, carMat);
+          carMesh.position.set(20, 0.5, 0);
+          scene.add(carMesh);
+          carMeshRef.current = carMesh;
+
+          // Simple animation loop
+          const animate = () => {
+            animationIdRef.current = requestAnimationFrame(animate);
+
+            // If needed, add extra idle animations here
+
+            renderer.render(scene, camera);
+          };
+          animate();
+
+          // Handle resize
+          const handleResize = () => {
+            const newWidth = container.clientWidth;
+            const newHeight = container.clientHeight || 300;
+            renderer.setSize(newWidth, newHeight);
+            camera.aspect = newWidth / newHeight;
+            camera.updateProjectionMatrix();
+          };
+          window.addEventListener("resize", handleResize);
+
+          return () => {
+            cancelAnimationFrame(animationIdRef.current);
+            window.removeEventListener("resize", handleResize);
+            if (renderer) {
+              renderer.dispose();
+            }
+            if (container && renderer.domElement) {
+              container.removeChild(renderer.domElement);
+            }
+          };
+        }, []);
+
+        // Update car position/rotation whenever carState changes
+        useEffect(() => {
+          if (!carState || !carMeshRef.current) return;
+          const { position, rotation } = carState;
+          carMeshRef.current.position.set(position.x, position.y, position.z);
+          carMeshRef.current.rotation.set(rotation.x, rotation.y, rotation.z);
+        }, [carState]);
+
+        return (
+          <div className="scene-container">
+            <div className="scene-title">3D Car Simulation (Three.js)</div>
+            <div ref={containerRef} className="scene-canvas" />
+          </div>
+        );
+      }
+
+      function Dashboard({ carState, isConnected, history }) {
+        const speed = carState ? carState.speed.toFixed(2) : "--";
+        const pos = carState
+          ? `x: ${carState.position.x.toFixed(1)}, z: ${carState.position.z.toFixed(1)}`
+          : "--";
+        const angleDeg = carState ? ((carState.angle * 180) / Math.PI).toFixed(1) : "--";
+
+        return (
+          <div className="dashboard">
+            <div className="dashboard-title">Car Telemetry Dashboard</div>
+
+            <div className="cards">
+              <div className="card">
+                <div className="card-label">Speed</div>
+                <div className="card-value">{speed} u/s</div>
+              </div>
+              <div className="card">
+                <div className="card-label">Track Angle</div>
+                <div className="card-value">{angleDeg}°</div>
+              </div>
+              <div className="card">
+                <div className="card-label">Position</div>
+                <div className="card-value">{pos}</div>
+              </div>
+              <div className="card">
+                <div className="card-label">Track Radius</div>
+                <div className="card-value">
+                  {carState ? carState.radius.toFixed(1) : "--"} u
+                </div>
+              </div>
+            </div>
+
+            <div className="history">
+              <div style={{ marginBottom: 4, color: "#9ca3af" }}>Recent Samples</div>
+              {history.length === 0 && <div>No data yet...</div>}
+              {history.map((item, idx) => (
+                <div key={idx} className="history-item">
+                  <span className="history-time">
+                    {new Date(item.timestamp).toLocaleTimeString()}
+                  </span>
+                  <span className="history-speed">{item.speed.toFixed(2)} u/s</span>
+                  <span>
+                    ({item.x.toFixed(1)}, {item.z.toFixed(1)})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
+      function App() {
+        const { carState, isConnected, history } = useCarWebSocket(
+          "ws://localhost:8080"
+        );
+
+        return (
+          <div className="app-container">
+            <header className="header">
+              <div className="header-title">Car Simulation · Three.js + React + WebSocket</div>
+              <div
+                className={
+                  "status-pill " +
+                  (isConnected ? "status-connected" : "status-disconnected")
+                }
+              >
+                <span className="status-dot" />
+                <span>{isConnected ? "Streaming data" : "Disconnected"}</span>
+              </div>
+            </header>
+
+            <CarScene carState={carState} />
+            <Dashboard carState={carState} isConnected={isConnected} history={history} />
+
+            <div className="footer">
+              Data source: WebSocket server at <code>ws://localhost:8080</code>
+            </div>
+          </div>
+        );
+      }
+
+      const root = ReactDOM.createRoot(document.getElementById("root"));
+      root.render(<App />);
+    </script>
+  </body>
+</html>
